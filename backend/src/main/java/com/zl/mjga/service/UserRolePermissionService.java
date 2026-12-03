@@ -80,6 +80,16 @@ public class UserRolePermissionService {
         permissionRepository.merge(permission);
     }
 
+    /**
+     * 删除权限。role_permission_map 对 permission 是 RESTRICT 外键，权限只要还绑定在任一角色上，
+     * 直接删权限就会被数据库拒绝；因此先在同一事务内解除全部角色绑定。
+     */
+    @Transactional(rollbackFor = Throwable.class)
+    public void deletePermission(Long permissionId) {
+        rolePermissionMapRepository.deleteByPermissionId(permissionId);
+        permissionRepository.deleteById(permissionId);
+    }
+
     public PageResponseDto<List<UserRolePermissionDto>> pageQueryUserAgg(
             PageRequestDto pageRequestDto, UserQueryDto userQueryDto) {
         Result<Record> userRecords =

@@ -71,7 +71,7 @@ public class UserRolePermissionController {
     @PreAuthorize("hasAuthority(T(com.zl.mjga.model.urp.EPermission).WRITE_USER_ROLE_PERMISSION)")
     @DeleteMapping("/permission")
     void deletePermission(@RequestParam Long permissionId) {
-        roleRepository.deleteById(permissionId);
+        userRolePermissionService.deletePermission(permissionId);
     }
 
     @PreAuthorize("hasAuthority(T(com.zl.mjga.model.urp.EPermission).READ_USER_ROLE_PERMISSION)")

@@ -22,4 +22,11 @@ public class RolePermissionMapRepository extends RolePermissionMapDao {
                 .where(ROLE_PERMISSION_MAP.ROLE_ID.eq(roleId))
                 .execute();
     }
+
+    @Transactional
+    public void deleteByPermissionId(Long permissionId) {
+        ctx().deleteFrom(ROLE_PERMISSION_MAP)
+                .where(ROLE_PERMISSION_MAP.PERMISSION_ID.eq(permissionId))
+                .execute();
+    }
 }
