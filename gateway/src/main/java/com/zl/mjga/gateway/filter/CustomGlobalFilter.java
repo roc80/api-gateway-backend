@@ -181,6 +181,21 @@ public class CustomGlobalFilter implements GlobalFilter {
             GatewayFilterChain chain,
             String requestId,
             byte[] bodyBytes) {
+        // 先验签、后登记 nonce。顺序反过来时，任何持有某个 nonce 的未认证请求都能把它抢先占用，
+        // 使随后到达的合法请求被当作重放拒绝；验签失败的请求不应在 Redis 里留下任何痕迹。
+        ApiResponse authResult =
+                verifySign(
+                        headers.accessKey,
+                        auth.getSecretKey(),
+                        headers.sign,
+                        headers.nonce,
+                        headers.timestamp,
+                        bodyJson,
+                        requestId);
+        if (!authResult.isSuccess()) {
+            log.warn("[{}] Authentication failed: {}", requestId, authResult.getMessage());
+            return requestError(exchange, requestId, HttpStatus.FORBIDDEN);
+        }
         return nonceService
                 .verifyAndRecordNonce(headers.nonce)
                 .flatMap(
@@ -190,22 +205,6 @@ public class CustomGlobalFilter implements GlobalFilter {
                                         "[{}] Duplicate nonce detected: {}",
                                         requestId,
                                         headers.nonce);
-                                return requestError(exchange, requestId, HttpStatus.FORBIDDEN);
-                            }
-                            ApiResponse authResult =
-                                    verifySign(
-                                            headers.accessKey,
-                                            auth.getSecretKey(),
-                                            headers.sign,
-                                            headers.nonce,
-                                            headers.timestamp,
-                                            bodyJson,
-                                            requestId);
-                            if (!authResult.isSuccess()) {
-                                log.warn(
-                                        "[{}] Authentication failed: {}",
-                                        requestId,
-                                        authResult.getMessage());
                                 return requestError(exchange, requestId, HttpStatus.FORBIDDEN);
                             }
                             log.info(
@@ -385,7 +384,8 @@ public class CustomGlobalFilter implements GlobalFilter {
         String expectedSign =
                 SignUtil.genSignString(accessKey, nonce, timestamp, secretKey, bodyJson);
         if (!expectedSign.equals(sign)) {
-            log.warn("[{}] Sign mismatch: expected={}, got={}", requestId, expectedSign, sign);
+            // 不打印期望签名：验签失败不会占用 nonce，日志里的期望签名与请求体足以拼出一次可用的重放
+            log.warn("[{}] Sign mismatch", requestId);
             return ApiResponse.fail("验签失败");
         }
         log.debug("[{}] Sign verified successfully", requestId);
