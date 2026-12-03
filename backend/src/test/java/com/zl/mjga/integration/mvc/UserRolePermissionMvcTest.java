@@ -143,13 +143,18 @@ class UserRolePermissionMvcTest {
 
     @Test
     @WithMockUser
-    void deletePermission_givenValidHttpRequest_shouldSucceedWith200() throws Exception {
-        Long permissionId = 1L;
+    void deletePermission_givenValidHttpRequest_shouldDeletePermissionNotRole() throws Exception {
+        Long stubPermissionId = 1L;
         mockMvc.perform(
-                        delete(String.format("/urp/permission?permissionId=%s", permissionId))
+                        delete(String.format("/urp/permission?permissionId=%s", stubPermissionId))
                                 .contentType(MediaType.APPLICATION_FORM_URLENCODED)
                                 .with(csrf()))
                 .andExpect(status().isOk());
+
+        // permissionId 不能被当成 roleId：删除权限绝不能落到角色仓库上
+        verify(userRolePermissionService, times(1)).deletePermission(stubPermissionId);
+        verify(roleRepository, never()).deleteById(any(Long.class));
+        verifyNoMoreInteractions(userRolePermissionService);
     }
 
     @Test
