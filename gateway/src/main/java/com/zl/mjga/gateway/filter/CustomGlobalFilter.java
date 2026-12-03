@@ -11,6 +11,7 @@ import com.zl.mjga.gateway.auth.service.InterfaceTargetProvider;
 import com.zl.mjga.gateway.auth.service.NonceService;
 import com.zl.mjga.gateway.auth.service.UserAuthProvider;
 import com.zl.mjga.gateway.auth.util.IPUtil;
+import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
 import java.util.List;
@@ -413,12 +414,25 @@ public class CustomGlobalFilter implements GlobalFilter {
         return "POST".equals(method) || "PUT".equals(method) || "PATCH".equals(method);
     }
 
-    /** 请求源IP白名单校验 */
+    /** 允许直接调用网关的来源地址 */
+    private static final List<String> TRUSTED_CLIENT_ADDRESSES =
+            Arrays.asList("127.0.0.1", "0:0:0:0:0:0:0:1", "::1");
+
+    /**
+     * 请求源 IP 白名单校验，只认 TCP 对端地址。
+     *
+     * <p>X-Forwarded-For / X-Real-IP 是请求方可以随便写的请求头，不能用于访问控制：否则任何客户端加一个 "X-Forwarded-For: 127.0.0.1"
+     * 就能通过白名单。若要经反向代理按真实客户端限流/鉴权，应显式配置可信代理， 而不是在这里读请求头。
+     */
     private boolean isInWhiteList(ServerHttpRequest request) {
-        String clientIp = IPUtil.getClientIp(request);
-        log.debug("Checking IP: {}", clientIp);
-        List<String> ipWhitelist = Arrays.asList("127.0.0.1", "0:0:0:0:0:0:0:1", "::1");
-        return ipWhitelist.contains(clientIp);
+        InetSocketAddress remoteAddress = request.getRemoteAddress();
+        boolean allowed =
+                remoteAddress != null
+                        && remoteAddress.getAddress() != null
+                        && TRUSTED_CLIENT_ADDRESSES.contains(
+                                remoteAddress.getAddress().getHostAddress());
+        log.debug("Remote address: {}, in whitelist: {}", remoteAddress, allowed);
+        return allowed;
     }
 
     private record RequestHeaders(
