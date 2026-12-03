@@ -20,4 +20,9 @@ public class UserRoleMapRepository extends UserRoleMapDao {
     public void deleteByUserId(Long userId) {
         ctx().deleteFrom(USER_ROLE_MAP).where(USER_ROLE_MAP.USER_ID.eq(userId)).execute();
     }
+
+    @Transactional
+    public void deleteByRoleId(Long roleId) {
+        ctx().deleteFrom(USER_ROLE_MAP).where(USER_ROLE_MAP.ROLE_ID.eq(roleId)).execute();
+    }
 }
