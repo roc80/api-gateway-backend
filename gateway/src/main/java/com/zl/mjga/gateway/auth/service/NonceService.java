@@ -32,6 +32,10 @@ public class NonceService {
             return 1
             """;
 
+    /** 脚本内容不变，没必要每个请求都重新构造一个对象 */
+    private static final DefaultRedisScript<Long> NONCE_SCRIPT =
+            new DefaultRedisScript<>(NONCE_LUA_SCRIPT, Long.class);
+
     /** 校验随机数，防重放 */
     public Mono<Boolean> verifyAndRecordNonce(String nonce) {
         if (nonce == null || nonce.isEmpty()) {
@@ -40,12 +44,12 @@ public class NonceService {
         }
 
         String key = NONCE_KEY_PREFIX + nonce;
-        long ttlSeconds = ApiSignConstant.REQUEST_VALID_MINUTES * 60;
-
-        DefaultRedisScript<Long> script = new DefaultRedisScript<>(NONCE_LUA_SCRIPT, Long.class);
 
         return reactiveRedisTemplate
-                .execute(script, Collections.singletonList(key), String.valueOf(ttlSeconds))
+                .execute(
+                        NONCE_SCRIPT,
+                        Collections.singletonList(key),
+                        String.valueOf(ApiSignConstant.NONCE_TTL_SECONDS))
                 .map(
                         result -> {
                             boolean valid = result == 1L;
