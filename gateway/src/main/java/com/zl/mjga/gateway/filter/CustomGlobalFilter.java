@@ -14,14 +14,16 @@ import com.zl.mjga.gateway.auth.util.IPUtil;
 import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
 import java.util.List;
-import lombok.AllArgsConstructor;
 import lombok.NonNull;
+import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.reactivestreams.Publisher;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.cloud.gateway.filter.GatewayFilterChain;
 import org.springframework.cloud.gateway.filter.GlobalFilter;
 import org.springframework.core.annotation.Order;
 import org.springframework.core.io.buffer.DataBuffer;
+import org.springframework.core.io.buffer.DataBufferLimitException;
 import org.springframework.core.io.buffer.DataBufferUtils;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
@@ -31,6 +33,7 @@ import org.springframework.http.server.reactive.ServerHttpRequestDecorator;
 import org.springframework.http.server.reactive.ServerHttpResponse;
 import org.springframework.http.server.reactive.ServerHttpResponseDecorator;
 import org.springframework.stereotype.Component;
+import org.springframework.util.unit.DataSize;
 import org.springframework.web.server.ServerWebExchange;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
@@ -41,7 +44,7 @@ import reactor.core.publisher.Mono;
 @Order(-100)
 @Component
 @Slf4j
-@AllArgsConstructor
+@RequiredArgsConstructor
 public class CustomGlobalFilter implements GlobalFilter {
 
     /** 网关接收请求的时间戳属性键，用于埋点计算耗时 */
@@ -57,6 +60,19 @@ public class CustomGlobalFilter implements GlobalFilter {
     private final InterfaceTargetProvider interfaceTargetProvider;
 
     private final InterfaceCallReporter interfaceCallReporter;
+
+    /** 请求体大小上限的缺省值（KB） */
+    private static final int DEFAULT_MAX_BODY_BYTES_KB = 256;
+
+    /**
+     * 请求体大小上限，配置项 gateway.request.max-body-bytes（支持 256KB 这类写法）。
+     *
+     * <p>签名覆盖请求体，网关必须把请求体完整读入内存才能验签，因此必须有上限。
+     *
+     * <p>字段带初始值：由 Spring 创建时配置会覆盖它；不经 Spring 直接构造（如单元测试）时取缺省值， 不必感知这个设置。
+     */
+    @Value("${gateway.request.max-body-bytes:" + DEFAULT_MAX_BODY_BYTES_KB + "KB}")
+    private DataSize maxBodyBytes = DataSize.ofKilobytes(DEFAULT_MAX_BODY_BYTES_KB);
 
     @Override
     public Mono<Void> filter(ServerWebExchange exchange, GatewayFilterChain chain) {
@@ -95,25 +111,44 @@ public class CustomGlobalFilter implements GlobalFilter {
             GatewayFilterChain chain,
             String requestId,
             RequestHeaders headers) {
-        if ("0".equals(headers.contentLength)) {
-            log.warn("[{}] [EMPTY-CONTENT] POST request with Content-Length=0", requestId);
-            return requestError(exchange, requestId, HttpStatus.FORBIDDEN);
-        }
-
-        return DataBufferUtils.join(exchange.getRequest().getBody())
+        // 签名覆盖请求体，必须把请求体完整读入内存才能验签，因此必须有上限：否则一个超大上传就能把网关的堆打满
+        int maxBodyBytes = (int) Math.min(Integer.MAX_VALUE, this.maxBodyBytes.toBytes());
+        return DataBufferUtils.join(exchange.getRequest().getBody(), maxBodyBytes)
+                .map(CustomGlobalFilter::toBytes)
+                // 空请求体（例如 chunked 编码的空 POST）不会发出任何元素。这里要按空字符串继续走认证并转发：
+                // 原先直接跳过 flatMap，链路"空完成"，既不转发也不应答，调用方得到一个 200 空响应
+                .defaultIfEmpty(new byte[0])
                 .flatMap(
-                        dataBuffer -> {
-                            byte[] bytes = new byte[dataBuffer.readableByteCount()];
-                            dataBuffer.read(bytes);
-                            DataBufferUtils.release(dataBuffer);
-
+                        bytes -> {
                             String bodyJson = new String(bytes, StandardCharsets.UTF_8);
                             log.info("[{}] [HAS-BODY] Request body: {}", requestId, bodyJson);
 
                             return authenticateAndForward(
-                                    headers, bodyJson, exchange, chain, requestId, bytes);
+                                    headers,
+                                    bodyJson,
+                                    exchange,
+                                    chain,
+                                    requestId,
+                                    bytes.length == 0 ? null : bytes);
+                        })
+                .onErrorResume(
+                        DataBufferLimitException.class,
+                        error -> {
+                            log.warn(
+                                    "[{}] Request body exceeds {} bytes, returning {}",
+                                    requestId,
+                                    maxBodyBytes,
+                                    HttpStatus.PAYLOAD_TOO_LARGE);
+                            return requestError(exchange, requestId, HttpStatus.PAYLOAD_TOO_LARGE);
                         })
                 .doOnError(error -> log.error("[{}] ERROR in processWithBody", requestId, error));
+    }
+
+    private static byte[] toBytes(DataBuffer dataBuffer) {
+        byte[] bytes = new byte[dataBuffer.readableByteCount()];
+        dataBuffer.read(bytes);
+        DataBufferUtils.release(dataBuffer);
+        return bytes;
     }
 
     private Mono<Void> processWithoutBody(
@@ -334,8 +369,7 @@ public class CustomGlobalFilter implements GlobalFilter {
                 headers.getFirst("nonce"),
                 headers.getFirst("timestamp"),
                 headers.getFirst("sign"),
-                headers.getFirst("access-key"),
-                headers.getFirst("Content-Length"));
+                headers.getFirst("access-key"));
     }
 
     /**
@@ -408,8 +442,7 @@ public class CustomGlobalFilter implements GlobalFilter {
         return ipWhitelist.contains(clientIp);
     }
 
-    private record RequestHeaders(
-            String nonce, String timestamp, String sign, String accessKey, String contentLength) {}
+    private record RequestHeaders(String nonce, String timestamp, String sign, String accessKey) {}
 
     /** accessKey 在用户表中不存在，用于在响应式链路中区分"未知调用方"与系统错误 */
     private static final class UnknownAccessKeyException extends RuntimeException {

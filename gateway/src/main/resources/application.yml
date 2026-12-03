@@ -38,6 +38,12 @@ spring:
             allowCredentials: true
             maxAge: 3600
 
+# 网关入站请求参数
+gateway:
+  request:
+    # 请求体大小上限。签名覆盖请求体，网关需要把请求体完整读入内存才能验签，超过上限返回 413
+    max-body-bytes: 256KB
+
 logging:
   level:
     org:
