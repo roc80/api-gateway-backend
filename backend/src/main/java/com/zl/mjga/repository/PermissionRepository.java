@@ -44,7 +44,7 @@ public class PermissionRepository extends PermissionDao {
                                 : PERMISSION.NAME.like(
                                         "%" + permissionQueryDto.getPermissionName() + "%"))
                 .and(
-                        StringUtils.isEmpty(permissionQueryDto.getPermissionName())
+                        StringUtils.isEmpty(permissionQueryDto.getPermissionCode())
                                 ? noCondition()
                                 : PERMISSION.CODE.eq(permissionQueryDto.getPermissionCode()))
                 .orderBy(pageRequestDto.getSortFields())

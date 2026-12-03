@@ -285,4 +285,44 @@ public class UserRolePermissionDALTest extends AbstractDataAccessLayerTest {
         assertThat(records.get(0).getValue("total_permission")).isEqualTo(1);
         assertThat(records.get(0).getValue(PERMISSION.NAME)).isEqualTo("testPermissionA");
     }
+
+    @Test
+    @Sql(
+            statements = {
+                "INSERT INTO api_gateway.permission (id, code, name) VALUES (1, 'testPermissionA',"
+                        + " 'alpha')",
+                "INSERT INTO api_gateway.permission (id, code, name) VALUES (2, 'testPermissionB',"
+                        + " 'beta')",
+            })
+    void permission_pageFetchByCodeOnly_shouldFilterByCodeAndIgnoreBlankName() {
+        PermissionQueryDto queryByCode = new PermissionQueryDto();
+        queryByCode.setPermissionCode("testPermissionB");
+
+        Result<Record> records =
+                permissionRepository.pageFetchPermissionBy(PageRequestDto.of(0, 10), queryByCode);
+
+        assertThat(records).hasSize(1);
+        assertThat(records.get(0).getValue(PERMISSION.CODE)).isEqualTo("testPermissionB");
+    }
+
+    @Test
+    @Sql(
+            statements = {
+                "INSERT INTO api_gateway.permission (id, code, name) VALUES (1, 'testPermissionA',"
+                        + " 'alpha')",
+                "INSERT INTO api_gateway.permission (id, code, name) VALUES (2, 'testPermissionB',"
+                        + " 'beta')",
+            })
+    void permission_pageFetchByCodeAndName_shouldApplyBothConditions() {
+        PermissionQueryDto queryByCodeAndName = new PermissionQueryDto();
+        queryByCodeAndName.setPermissionCode("testPermissionA");
+        queryByCodeAndName.setPermissionName("bet");
+
+        Result<Record> records =
+                permissionRepository.pageFetchPermissionBy(
+                        PageRequestDto.of(0, 10), queryByCodeAndName);
+
+        // code 与 name 是 AND 关系：code 命中 A 但 name 不匹配，不应返回任何行
+        assertThat(records).isEmpty();
+    }
 }
