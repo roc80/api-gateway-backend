@@ -128,17 +128,38 @@ class CustomGlobalFilterTest {
     }
 
     @Test
-    void givenWrongSecretKey_shouldReturnForbidden() {
+    void givenWrongSecretKey_shouldReturnForbiddenWithoutConsumingNonce() {
         String timestamp = String.valueOf(System.currentTimeMillis());
         when(userAuthProvider.getAuthByAccessKey(ACCESS_KEY))
                 .thenReturn(Mono.just(new UserAuthInfo("dave", SECRET_KEY, true)));
-        when(nonceService.verifyAndRecordNonce(NONCE)).thenReturn(Mono.just(true));
         MockServerWebExchange exchange = exchange(timestamp, validSign(timestamp, "sk-other"));
 
         filter.filter(exchange, chain).block();
 
         assertThat(exchange.getResponse().getStatusCode()).isEqualTo(HttpStatus.FORBIDDEN);
+        // 验签失败的请求不能占用 nonce：否则随便一个伪造签名就能抢先占掉别人的 nonce，
+        // 让随后到达的合法请求被当作重放拒绝
+        verify(nonceService, never()).verifyAndRecordNonce(any());
         verify(chain, never()).filter(any());
+    }
+
+    @Test
+    void givenValidSign_shouldVerifySignatureBeforeRecordingNonce() {
+        String timestamp = String.valueOf(System.currentTimeMillis());
+        when(userAuthProvider.getAuthByAccessKey(ACCESS_KEY))
+                .thenReturn(Mono.just(new UserAuthInfo("dave", SECRET_KEY, true)));
+        when(nonceService.verifyAndRecordNonce(NONCE)).thenReturn(Mono.just(true));
+        when(interfaceTargetProvider.getInvokeTarget("POST", "/api/name"))
+                .thenReturn(Mono.just(new InvokeTargetInfo(1L, 1L)));
+        when(chain.filter(any())).thenReturn(Mono.empty());
+        when(interfaceCallReporter.report(any())).thenReturn(Mono.empty());
+        MockServerWebExchange exchange = exchange(timestamp, validSign(timestamp, SECRET_KEY));
+
+        filter.filter(exchange, chain).block();
+
+        // 只有验签通过的请求才有资格登记 nonce（登记即消费）
+        verify(nonceService).verifyAndRecordNonce(NONCE);
+        verify(chain).filter(any(ServerWebExchange.class));
     }
 
     @Test
