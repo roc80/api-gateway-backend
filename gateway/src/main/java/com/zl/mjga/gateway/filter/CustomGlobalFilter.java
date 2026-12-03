@@ -81,6 +81,15 @@ public class CustomGlobalFilter implements GlobalFilter {
             String requestId,
             ServerHttpRequest request) {
         RequestHeaders headers = extractHeaders(request);
+        HttpStatus rejection = validateSignHeaders(headers);
+        if (rejection != null) {
+            log.warn(
+                    "[{}] Rejecting request with invalid timestamp '{}', returning {}",
+                    requestId,
+                    headers.timestamp(),
+                    rejection);
+            return requestError(exchange, requestId, rejection);
+        }
         boolean hasBody = isRequestBodyMethod(request.getMethod().name());
         if (hasBody) {
             return processWithBody(exchange, chain, requestId, headers);
@@ -130,13 +139,7 @@ public class CustomGlobalFilter implements GlobalFilter {
             GatewayFilterChain chain,
             String requestId,
             byte[] bodyBytes) {
-        long requestTime = Long.parseLong(headers.timestamp);
-        long timeDiff = System.currentTimeMillis() - requestTime;
-        long expiredMs = ApiSignConstant.REQUEST_VALID_MINUTES * 60 * 1000;
-        if (timeDiff > expiredMs) {
-            log.warn("[{}] Request expired: {}ms > {}ms", requestId, timeDiff, expiredMs);
-            return requestError(exchange, requestId, HttpStatus.REQUEST_TIMEOUT);
-        }
+        // 时间戳的格式与有效期已在 processRequest 中预检（validateSignHeaders）
         // 按 ak 查询调用方认证信息（sk + 启用状态），替代原先硬编码的 secretKey
         return userAuthProvider
                 .getAuthByAccessKey(headers.accessKey)
@@ -352,6 +355,30 @@ public class CustomGlobalFilter implements GlobalFilter {
     }
 
     /**
+     * 签名头预检。放在读取请求体、查询调用方之前，格式不合法的请求不应消耗任何后端资源。
+     *
+     * <p>时间戳除了"不能太旧"，还必须"不能太超前"。防重放依赖 nonce 记录，而 nonce 记录只保留一个有效窗口；
+     * 如果对未来的时间戳不设下限，那么一个时间戳为遥远未来的请求，其签名在 nonce 记录过期之后依然有效， 可以被原样重放，防重放形同虚设。这里只容忍一个很小的时钟偏移量。
+     *
+     * @return 需要拒绝时返回应写出的状态码；合法时返回 null
+     */
+    private static HttpStatus validateSignHeaders(RequestHeaders headers) {
+        final long requestTime;
+        try {
+            requestTime = Long.parseLong(headers.timestamp());
+        } catch (NumberFormatException e) {
+            // timestamp 缺失或非数字
+            return HttpStatus.BAD_REQUEST;
+        }
+        long timeDiff = System.currentTimeMillis() - requestTime;
+        long validMs = ApiSignConstant.REQUEST_VALID_MINUTES * 60 * 1000;
+        if (timeDiff > validMs || -timeDiff > ApiSignConstant.CLOCK_SKEW_SECONDS * 1000L) {
+            return HttpStatus.REQUEST_TIMEOUT;
+        }
+        return null;
+    }
+
+    /**
      * 验签
      *
      * @param accessKey 用户ak
@@ -378,10 +405,6 @@ public class CustomGlobalFilter implements GlobalFilter {
                 nonce,
                 timestamp,
                 bodyJson.length());
-        if (timestamp == null || timestamp.isEmpty()) {
-            log.warn("[{}] Timestamp is null or empty", requestId);
-            return ApiResponse.fail("Header: timestamp must not be null or empty");
-        }
         String expectedSign =
                 SignUtil.genSignString(accessKey, nonce, timestamp, secretKey, bodyJson);
         if (!expectedSign.equals(sign)) {
