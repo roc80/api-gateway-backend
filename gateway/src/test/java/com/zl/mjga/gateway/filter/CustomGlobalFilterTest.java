@@ -192,6 +192,81 @@ class CustomGlobalFilterTest {
         verify(chain, never()).filter(any());
     }
 
+    @Test
+    void givenUntrustedPeerWithSpoofedForwardedHeader_shouldReturnForbidden() {
+        // X-Forwarded-For / X-Real-IP 是请求方可以随便写的头：非白名单来源伪造它们不能获得访问权
+        String timestamp = String.valueOf(System.currentTimeMillis());
+        MockServerWebExchange exchange =
+                exchangeFrom(
+                        new InetSocketAddress("203.0.113.8", 50000),
+                        timestamp,
+                        SECRET_KEY,
+                        "127.0.0.1");
+
+        filter.filter(exchange, chain).block();
+
+        assertThat(exchange.getResponse().getStatusCode()).isEqualTo(HttpStatus.FORBIDDEN);
+        verify(userAuthProvider, never()).getAuthByAccessKey(any());
+        verify(chain, never()).filter(any());
+    }
+
+    @Test
+    void givenUntrustedPeerWithoutForwardedHeader_shouldReturnForbidden() {
+        String timestamp = String.valueOf(System.currentTimeMillis());
+        MockServerWebExchange exchange =
+                exchangeFrom(
+                        new InetSocketAddress("203.0.113.8", 50000), timestamp, SECRET_KEY, null);
+
+        filter.filter(exchange, chain).block();
+
+        assertThat(exchange.getResponse().getStatusCode()).isEqualTo(HttpStatus.FORBIDDEN);
+        verify(chain, never()).filter(any());
+    }
+
+    @Test
+    void givenLoopbackPeerWithForeignForwardedHeader_shouldBeJudgedByPeerAddress() {
+        // 白名单只看对端地址：本机进程带什么 X-Forwarded-For 都不影响判定
+        String timestamp = String.valueOf(System.currentTimeMillis());
+        when(userAuthProvider.getAuthByAccessKey(ACCESS_KEY))
+                .thenReturn(Mono.just(new UserAuthInfo("dave", SECRET_KEY, true)));
+        when(nonceService.verifyAndRecordNonce(NONCE)).thenReturn(Mono.just(true));
+        when(interfaceTargetProvider.getInvokeTarget("POST", "/api/name"))
+                .thenReturn(Mono.just(new InvokeTargetInfo(1L, 1L)));
+        when(chain.filter(any())).thenReturn(Mono.empty());
+        when(interfaceCallReporter.report(any())).thenReturn(Mono.empty());
+        MockServerWebExchange exchange =
+                exchangeFrom(
+                        new InetSocketAddress("127.0.0.1", 50000),
+                        timestamp,
+                        SECRET_KEY,
+                        "203.0.113.8");
+
+        filter.filter(exchange, chain).block();
+
+        assertThat(exchange.getResponse().getStatusCode()).isNull();
+        verify(chain).filter(any(ServerWebExchange.class));
+    }
+
+    /** 构造指定对端地址（并可附带伪造的 X-Forwarded-For / X-Real-IP）的已签名请求 */
+    private MockServerWebExchange exchangeFrom(
+            InetSocketAddress remoteAddress,
+            String timestamp,
+            String secretKey,
+            String forwardedFor) {
+        MockServerHttpRequest.BodyBuilder request =
+                MockServerHttpRequest.post("http://localhost:9090/api/name")
+                        .remoteAddress(remoteAddress)
+                        .header("access-key", ACCESS_KEY)
+                        .header("nonce", NONCE)
+                        .header("timestamp", timestamp)
+                        .header("sign", validSign(timestamp, secretKey))
+                        .contentType(MediaType.APPLICATION_JSON);
+        if (forwardedFor != null) {
+            request.header("X-Forwarded-For", forwardedFor).header("X-Real-IP", forwardedFor);
+        }
+        return MockServerWebExchange.from(request.body(BODY_JSON));
+    }
+
     private MockServerWebExchange exchange(String timestamp, String sign) {
         MockServerHttpRequest request =
                 MockServerHttpRequest.post("http://localhost:9090/api/name")
