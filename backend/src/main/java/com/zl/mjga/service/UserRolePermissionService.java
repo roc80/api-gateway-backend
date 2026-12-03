@@ -51,6 +51,16 @@ public class UserRolePermissionService {
         userRepository.merge(user);
     }
 
+    /**
+     * 删除用户。user_role_map 对 user 是 RESTRICT 外键，而注册即绑定 GENERAL 角色， 所以不先解绑的话任何正常用户都无法被删除（数据库拒绝，表现为
+     * 500）。
+     */
+    @Transactional(rollbackFor = Throwable.class)
+    public void deleteUser(Long userId) {
+        userRoleMapRepository.deleteByUserId(userId);
+        userRepository.deleteById(userId);
+    }
+
     public void upsertRole(RoleUpsertDto roleUpsertDto) {
         Role role;
         if (roleUpsertDto.getId() != null) {
@@ -63,6 +73,17 @@ public class UserRolePermissionService {
         }
         BeanUtils.copyPropertiesIgnoreBlank(roleUpsertDto, role);
         roleRepository.merge(role);
+    }
+
+    /**
+     * 删除角色。角色被 role_permission_map 与 user_role_map 同时以 RESTRICT 外键引用，
+     * 需先在同一事务内解除两类绑定，否则删除会被数据库拒绝（表现为 500）。
+     */
+    @Transactional(rollbackFor = Throwable.class)
+    public void deleteRole(Long roleId) {
+        rolePermissionMapRepository.deleteByRoleId(roleId);
+        userRoleMapRepository.deleteByRoleId(roleId);
+        roleRepository.deleteById(roleId);
     }
 
     public void upsertPermission(PermissionUpsertDto permissionUpsertDto) {

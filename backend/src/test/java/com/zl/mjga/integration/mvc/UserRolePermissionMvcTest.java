@@ -66,13 +66,17 @@ class UserRolePermissionMvcTest {
 
     @Test
     @WithMockUser
-    void deleteUser_givenValidHttpRequest_shouldSucceedWith200() throws Exception {
+    void deleteUser_givenValidHttpRequest_shouldGoThroughServiceToUnbindRoles() throws Exception {
         Long stubUserId = 1L;
         mockMvc.perform(
                         delete(String.format("/urp/user?userId=%s", stubUserId))
                                 .contentType(MediaType.APPLICATION_FORM_URLENCODED)
                                 .with(csrf()))
                 .andExpect(status().isOk());
+
+        // 用户一定带有角色绑定（RESTRICT 外键），绕过 service 直接 deleteById 必然失败
+        verify(userRolePermissionService, times(1)).deleteUser(stubUserId);
+        verify(userRepository, never()).deleteById(any(Long.class));
     }
 
     @Test
@@ -114,13 +118,18 @@ class UserRolePermissionMvcTest {
 
     @Test
     @WithMockUser
-    void deleteRole_givenValidHttpRequest_shouldSucceedWith200() throws Exception {
+    void deleteRole_givenValidHttpRequest_shouldGoThroughServiceToUnbindMappings()
+            throws Exception {
         Long stubRoleId = 1L;
         mockMvc.perform(
                         delete(String.format("/urp/role?roleId=%s", stubRoleId))
                                 .contentType(MediaType.APPLICATION_FORM_URLENCODED)
                                 .with(csrf()))
                 .andExpect(status().isOk());
+
+        // 角色同时被权限映射与用户映射引用（RESTRICT 外键），必须经 service 解绑后再删
+        verify(userRolePermissionService, times(1)).deleteRole(stubRoleId);
+        verify(roleRepository, never()).deleteById(any(Long.class));
     }
 
     @Test
