@@ -22,24 +22,43 @@ public class PageRequestDto<T> {
 
     public static final String COLON = ":";
 
+    /** 未显式传入 size 时的每页条数 */
+    public static final int DEFAULT_SIZE = 10;
+
     private long page;
-    private long size;
+
+    @Schema(description = "每页条数，最小 1", defaultValue = "10", type = "integer")
+    private long size = DEFAULT_SIZE;
+
     private T request;
 
     @Schema(description = "排序字段", example = "name:asc,age:desc", type = "string")
     private Map<String, Direction> sortBy = new HashMap<>();
 
     public PageRequestDto(int page, int size) {
-        checkPageAndSize(page, size);
-        this.page = page;
-        this.size = size;
+        setPage(page);
+        setSize(size);
     }
 
     public PageRequestDto(int page, int size, Map<String, Direction> sortBy) {
-        checkPageAndSize(page, size);
-        this.page = page;
-        this.size = size;
+        setPage(page);
+        setSize(size);
         this.sortBy = sortBy;
+    }
+
+    /** page/size 既可能走构造器，也可能由 query string 或 JSON 直接绑定，所以校验放在 setter 上 */
+    public void setPage(long page) {
+        if (page < 0) {
+            throw new IllegalArgumentException("Page index must not be less than zero");
+        }
+        this.page = page;
+    }
+
+    public void setSize(long size) {
+        if (size < 1) {
+            throw new IllegalArgumentException("Page size must not be less than one");
+        }
+        this.size = size;
     }
 
     @AllArgsConstructor
@@ -91,22 +110,16 @@ public class PageRequestDto<T> {
         }
     }
 
-    private void checkPageAndSize(int page, int size) {
-        if (page < 0) {
-            throw new IllegalArgumentException("Page index must not be less than zero");
-        }
-
-        if (size < 1) {
-            throw new IllegalArgumentException("Page size must not be less than one");
-        }
-    }
-
     public long getOffset() {
         if (page == 0) {
             return 0;
-        } else {
-            return (page - 1) * size;
         }
+        long offset = (page - 1) * size;
+        if (offset < 0) {
+            // 乘法溢出只会得到负数，直接交给 SQL 会变成数据库错误（500）
+            throw new IllegalArgumentException("Page index times page size is too large");
+        }
+        return offset;
     }
 
     public void setSortBy(String sortBy) {
