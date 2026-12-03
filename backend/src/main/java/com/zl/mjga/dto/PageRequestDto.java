@@ -27,7 +27,7 @@ public class PageRequestDto<T> {
     private T request;
 
     @Schema(description = "排序字段", example = "name:asc,age:desc", type = "string")
-    private Map<String, Direction> sortBy = new HashMap<>();
+    private Map<String, Direction> sortBy = new LinkedHashMap<>();
 
     public PageRequestDto(int page, int size) {
         checkPageAndSize(page, size);
@@ -74,21 +74,25 @@ public class PageRequestDto<T> {
         return new PageRequestDto(page, size, sortBy);
     }
 
+    /** 按调用方给定的先后顺序生成排序字段：多字段排序的优先级就是这里的位置先后 */
     public List<SortField<Object>> getSortFields() {
-        List<SortField<Object>> sortFields =
-                sortBy.entrySet().stream()
-                        .map(
-                                (entry) ->
-                                        field(name(convertCamelCaseToSnake(entry.getKey())))
-                                                .sort(
-                                                        SortOrder.valueOf(
-                                                                entry.getValue().getKeyword())))
-                        .toList();
-        if (sortFields.isEmpty()) {
+        if (sortBy.isEmpty()) {
             return List.of(field(name("id")).sort(SortOrder.DESC));
-        } else {
-            return sortFields;
         }
+        List<SortField<Object>> sortFields = new ArrayList<>(sortBy.size());
+        for (Map.Entry<String, Direction> entry : sortBy.entrySet()) {
+            // sortBy 还能以 sortBy[key]=direction 的 query 参数直接绑定进 Map，不经过 setSortBy(String) 的校验
+            if (!verifySortField(entry.getKey())) {
+                throw new IllegalArgumentException(
+                        String.format(
+                                "Invalid Sort field %s. Sort field must match %s",
+                                entry.getKey(), REGEX));
+            }
+            sortFields.add(
+                    field(name(convertCamelCaseToSnake(entry.getKey())))
+                            .sort(SortOrder.valueOf(entry.getValue().getKeyword())));
+        }
+        return sortFields;
     }
 
     private void checkPageAndSize(int page, int size) {
@@ -114,7 +118,8 @@ public class PageRequestDto<T> {
     }
 
     private Map<String, Direction> convertSortBy(String sortBy) {
-        Map<String, Direction> result = new HashMap<>();
+        // 必须保持调用方书写顺序：ORDER BY 的优先级取决于字段先后，HashMap 的迭代顺序由 hash 决定
+        Map<String, Direction> result = new LinkedHashMap<>();
         if (StringUtils.isEmpty(sortBy)) {
             return result;
         }
