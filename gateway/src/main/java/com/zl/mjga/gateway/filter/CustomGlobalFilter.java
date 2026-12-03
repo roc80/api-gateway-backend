@@ -14,7 +14,6 @@ import com.zl.mjga.gateway.auth.util.IPUtil;
 import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
 import java.util.List;
-import java.util.concurrent.atomic.AtomicReference;
 import lombok.AllArgsConstructor;
 import lombok.NonNull;
 import lombok.extern.slf4j.Slf4j;
@@ -23,7 +22,6 @@ import org.springframework.cloud.gateway.filter.GatewayFilterChain;
 import org.springframework.cloud.gateway.filter.GlobalFilter;
 import org.springframework.core.annotation.Order;
 import org.springframework.core.io.buffer.DataBuffer;
-import org.springframework.core.io.buffer.DataBufferFactory;
 import org.springframework.core.io.buffer.DataBufferUtils;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
@@ -48,6 +46,9 @@ public class CustomGlobalFilter implements GlobalFilter {
 
     /** 网关接收请求的时间戳属性键，用于埋点计算耗时 */
     private static final String START_TIME_ATTR = "gatewayStartTime";
+
+    /** 每个响应最多保留多少字节用于日志与埋点。捕获是为了排查问题，不是为了搬运响应体； 设上限可以保证同时进行的响应再多，网关为捕获付出的内存也是有限的。 */
+    static final int MAX_CAPTURED_BODY_BYTES = 256 * 1024;
 
     private final NonceService nonceService;
 
@@ -237,39 +238,25 @@ public class CustomGlobalFilter implements GlobalFilter {
             UserAuthInfo callerAuth,
             InvokeTargetInfo target,
             String bodyJson) {
-        // 装饰响应对象，用于记录响应日志；同时捕获响应体供埋点上报
-        AtomicReference<String> capturedResponseBody = new AtomicReference<>();
+        // 捕获响应体供日志与埋点使用。必须边到边地"偷看"每个分片：原来的做法是 buffer() 攒齐全部响应再一次性下发，
+        // SSE 等流式响应会被攒到结束才输出，大响应也会整体进堆且没有任何上限
+        BoundedBodyCapture responseCapture = new BoundedBodyCapture(MAX_CAPTURED_BODY_BYTES);
         ServerHttpResponse decoratedResponse =
                 new ServerHttpResponseDecorator(exchange.getResponse()) {
                     @Override
                     @NonNull public Mono<Void> writeWith(@NonNull Publisher<? extends DataBuffer> body) {
                         if (body instanceof Flux<? extends DataBuffer> fluxBody) {
                             return super.writeWith(
-                                    fluxBody.buffer()
-                                            .map(
-                                                    dataBuffers -> {
-                                                        DataBufferFactory bufferFactory =
-                                                                bufferFactory();
-                                                        DataBuffer join =
-                                                                bufferFactory.join(dataBuffers);
-                                                        byte[] content =
-                                                                new byte[join.readableByteCount()];
-                                                        join.read(content);
-                                                        DataBufferUtils.release(join);
-                                                        String responseBody =
-                                                                new String(
-                                                                        content,
-                                                                        StandardCharsets.UTF_8);
-                                                        capturedResponseBody.set(responseBody);
-                                                        log.info(
-                                                                "[{}] Response:"
-                                                                        + " status={},"
-                                                                        + " body={}",
-                                                                requestId,
-                                                                getStatusCode(),
-                                                                responseBody);
-                                                        return bufferFactory.wrap(content);
-                                                    }));
+                                    fluxBody.doOnNext(responseCapture::capture)
+                                            .doFinally(
+                                                    signal ->
+                                                            log.info(
+                                                                    "[{}] Response:"
+                                                                            + " status={},"
+                                                                            + " body={}",
+                                                                    requestId,
+                                                                    getStatusCode(),
+                                                                    responseCapture)));
                         }
                         return super.writeWith(body);
                     }
@@ -292,7 +279,7 @@ public class CustomGlobalFilter implements GlobalFilter {
                                 callerAuth,
                                 target,
                                 bodyJson,
-                                capturedResponseBody.get()));
+                                responseCapture.content()));
     }
 
     /** 装饰请求体，防止下游读不到请求体 */
