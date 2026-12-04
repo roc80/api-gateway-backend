@@ -32,7 +32,7 @@ public class InterfaceVersionService {
     public InterfaceVersionDto getInterfaceVersionById(
             @Positive(message = "接口版本ID必须为正整数") Long id) {
         ApiInterfaceVersion entity = interfaceVersionRepository.findById(id);
-        if (entity == null) {
+        if (isLogicallyDeleted(entity)) {
             throw new IllegalArgumentException(id + "对应的接口版本不存在");
         }
         return InterfaceVersionDto.fromEntity(entity);
@@ -66,10 +66,16 @@ public class InterfaceVersionService {
         return version;
     }
 
+    /** 逻辑删除对业务读写等同于不存在：按 ID 查出来的行还要再看一眼 deleted 标志（生成的查询不感知它） */
+    private static boolean isLogicallyDeleted(ApiInterfaceVersion entity) {
+        return entity == null || Boolean.TRUE.equals(entity.getDeleted());
+    }
+
     /** 校验数据库中的约束 */
     private void validateInterfaceVersion(Long apiId, String apiVersion) {
         ApiInterface interfaceEntity = interfaceRepository.findById(apiId);
-        if (interfaceEntity == null) {
+        // 已删除的接口对业务读写等同于不存在：不能在它下面继续新增版本
+        if (interfaceEntity == null || Boolean.TRUE.equals(interfaceEntity.getDeleted())) {
             throw new IllegalArgumentException("接口id: " + apiId + "不存在");
         }
         ApiInterfaceVersion interfaceVersionEntity =
@@ -83,7 +89,7 @@ public class InterfaceVersionService {
             @Positive(message = "接口版本ID必须为正整数") Long id,
             @Valid InterfaceVersionUpdateDto interfaceVersionUpdateDto) {
         ApiInterfaceVersion entity = interfaceVersionRepository.fetchOneById(id);
-        if (entity == null) {
+        if (isLogicallyDeleted(entity)) {
             throw new IllegalArgumentException("id: " + id + " 不存在");
         }
         interfaceVersionUpdateDto.applyTo(entity);
