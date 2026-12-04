@@ -6,6 +6,16 @@ cors:
   allowedHeaders: "*"
   exposedHeaders: "*"
 
+# 仅限开发环境的调试日志：org.jooq 的 debug 会输出每条 SQL 的绑定值与完整查询结果
+# （包括用户表的 secret_key、password），spring security 的 debug 会输出认证细节，不应进入生产日志
+logging:
+  level:
+    org:
+      springframework:
+        security: debug
+      flywaydb: debug
+      jooq: debug
+
 spring:
   datasource:
     url: jdbc:postgresql://localhost:5432/api_gateway

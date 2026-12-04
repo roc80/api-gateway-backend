@@ -12,12 +12,6 @@ server:
 logging:
   file:
     path: /var/log
-  level:
-    org:
-      springframework:
-        security: debug
-      flywaydb: debug
-      jooq: debug
 
 cors:
   allowedOriginPatterns: ${ALLOWED_ORIGIN_PATTERNS:*}
