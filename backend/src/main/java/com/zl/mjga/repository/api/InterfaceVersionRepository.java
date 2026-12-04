@@ -171,14 +171,25 @@ public class InterfaceVersionRepository extends ApiInterfaceVersionDao {
                         org.jooq.generated.api_gateway.tables.pojos.ApiInterfaceVersion.class);
     }
 
-    /** 按方法+路径查当前版本（不区分启用状态，含待审核），用于上传路径查重；不存在返回 null */
+    /**
+     * 按方法+路径查当前版本（不区分启用状态，含待审核），用于上传路径查重；不存在或所属接口已删除时返回 null。
+     *
+     * <p>必须联表看接口本身是否已删除：删除接口只把 api_interface.deleted 置为 true，它的当前版本行还在。
+     * 不联表的话，一个已经"删除"的接口会永久占着这个路径，谁也没法再用它上传新接口——而网关其实早已不再把该路径路由过去。
+     */
     public org.jooq.generated.api_gateway.tables.pojos.ApiInterfaceVersion fetchCurrentByMethodPath(
             String httpMethod, String path) {
-        return ctx().selectFrom(ApiInterfaceVersion.API_INTERFACE_VERSION)
+        return ctx().select(ApiInterfaceVersion.API_INTERFACE_VERSION.asterisk())
+                .from(ApiInterfaceVersion.API_INTERFACE_VERSION)
+                .join(ApiInterface.API_INTERFACE)
+                .on(
+                        ApiInterface.API_INTERFACE.ID.eq(
+                                ApiInterfaceVersion.API_INTERFACE_VERSION.API_ID))
                 .where(ApiInterfaceVersion.API_INTERFACE_VERSION.HTTP_METHOD.eq(httpMethod))
                 .and(ApiInterfaceVersion.API_INTERFACE_VERSION.PATH.eq(path))
                 .and(ApiInterfaceVersion.API_INTERFACE_VERSION.IS_CURRENT.eq(true))
                 .and(ApiInterfaceVersion.API_INTERFACE_VERSION.DELETED.eq(false))
+                .and(ApiInterface.API_INTERFACE.DELETED.eq(false))
                 .fetchOneInto(
                         org.jooq.generated.api_gateway.tables.pojos.ApiInterfaceVersion.class);
     }
