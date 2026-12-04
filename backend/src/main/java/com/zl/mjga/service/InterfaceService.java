@@ -43,7 +43,7 @@ public class InterfaceService {
     public InterfaceDto updateInterface(
             @Positive(message = "接口ID必须为正整数") Long id, @Valid InterfaceUpdateDto updateDto) {
         ApiInterface entity = interfaceRepository.fetchOneById(id);
-        if (entity == null) {
+        if (isLogicallyDeleted(entity)) {
             throw new IllegalArgumentException(id + "对应的接口不存在");
         }
         updateDto.applyTo(entity);
@@ -53,7 +53,7 @@ public class InterfaceService {
 
     public InterfaceDto updateEnabled(@Positive(message = "接口ID必须为正整数") Long id, Boolean enabled) {
         ApiInterface entity = interfaceRepository.fetchOneById(id);
-        if (entity == null) {
+        if (isLogicallyDeleted(entity)) {
             throw new IllegalArgumentException(id + "对应的接口不存在");
         }
         entity.setEnabled(enabled);
@@ -63,7 +63,7 @@ public class InterfaceService {
 
     public InterfaceDto getInterfaceById(@Positive(message = "接口ID必须为正整数") Long id) {
         ApiInterface entity = interfaceRepository.fetchOneById(id);
-        if (entity == null) {
+        if (isLogicallyDeleted(entity)) {
             throw new IllegalArgumentException(id + "对应的接口不存在");
         }
         return InterfaceDto.fromEntity(entity);
@@ -125,6 +125,11 @@ public class InterfaceService {
                 uploadDto.code(),
                 owner);
         return InterfaceDto.fromEntity(apiInterface);
+    }
+
+    /** 逻辑删除对业务读写等同于不存在：按 ID 查出来的行还要再看一眼 deleted 标志（生成的 fetchOneById 不感知它） */
+    private static boolean isLogicallyDeleted(ApiInterface entity) {
+        return entity == null || Boolean.TRUE.equals(entity.getDeleted());
     }
 
     private static JSONB toJsonb(String json) {
