@@ -1,6 +1,7 @@
 package com.zl.mjga.dto.api;
 
 import io.swagger.v3.oas.annotations.media.Schema;
+import jakarta.validation.constraints.Pattern;
 import java.util.function.BiConsumer;
 import org.jooq.JSONB;
 import org.jooq.generated.api_gateway.tables.pojos.ApiInterfaceVersion;
@@ -11,8 +12,16 @@ import org.jooq.generated.api_gateway.tables.pojos.ApiInterfaceVersion;
  */
 public record InterfaceVersionUpdateDto(
         @Schema(description = "是否是当前版本") Boolean current,
-        @Schema(description = "HTTP请求方法") String httpMethod,
-        @Schema(description = "HTTP请求路径") String path,
+        @Schema(description = "HTTP请求方法")
+                @Pattern(
+                        regexp = InterfaceRouteRules.HTTP_METHOD_PATTERN,
+                        message = InterfaceRouteRules.HTTP_METHOD_MESSAGE)
+                String httpMethod,
+        @Schema(description = "HTTP请求路径")
+                @Pattern(
+                        regexp = InterfaceRouteRules.PATH_PATTERN,
+                        message = InterfaceRouteRules.PATH_MESSAGE)
+                String path,
         @Schema(description = "HTTP请求头") String requestHeaders,
         @Schema(description = "HTTP请求参数") String requestParams,
         @Schema(description = "HTTP请求体") String requestBody,
