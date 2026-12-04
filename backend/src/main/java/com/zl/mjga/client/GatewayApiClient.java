@@ -1,13 +1,16 @@
 package com.zl.mjga.client;
 
 import com.roc.contract.SignUtil;
+import com.zl.mjga.exception.GatewayInvocationException;
 import java.util.UUID;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.HttpMethod;
 import org.springframework.http.MediaType;
 import org.springframework.http.client.SimpleClientHttpRequestFactory;
 import org.springframework.stereotype.Component;
+import org.springframework.web.client.ResourceAccessException;
 import org.springframework.web.client.RestClient;
+import org.springframework.web.client.RestClientResponseException;
 
 /**
  * 平台内部使用的网关调用客户端
@@ -83,6 +86,15 @@ public class GatewayApiClient {
         if (!bodyJson.isEmpty()) {
             spec = spec.body(bodyJson);
         }
-        return spec.retrieve().body(String.class);
+        try {
+            return spec.retrieve().body(String.class);
+        } catch (RestClientResponseException e) {
+            // 网关（或其下游）应答了，但不是 2xx：保留上游状态码与响应体，由统一异常处理决定如何返回给调用方。
+            // 不转换的话它会落进兜底处理器，调用方只能看到一个与事实无关的 500
+            throw new GatewayInvocationException(e.getStatusCode(), e.getResponseBodyAsString(), e);
+        } catch (ResourceAccessException e) {
+            // 请求没有得到任何应答（连接失败、读超时）
+            throw new GatewayInvocationException(null, e.getMessage(), e);
+        }
     }
 }
