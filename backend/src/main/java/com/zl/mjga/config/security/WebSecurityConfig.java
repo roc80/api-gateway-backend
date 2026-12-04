@@ -52,10 +52,9 @@ public class WebSecurityConfig {
                             auth.requestMatchers("/auth/sign-in", "/auth/sign-up", "/error")
                                     .permitAll();
 
-                            // todo@lp 开发阶段部署时开放接口文档
-                            if (true
-                                    || activeProfiles.contains("dev")
-                                    || activeProfiles.contains("test")) {
+                            // 接口文档只在开发/测试环境匿名开放。它会完整列出所有管理接口（用户、角色、接口管理），
+                            // 在其它环境必须登录后才能访问
+                            if (activeProfiles.contains("dev") || activeProfiles.contains("test")) {
                                 auth.requestMatchers(
                                                 "/v3/api-docs/**",
                                                 "/swagger-ui.html",
