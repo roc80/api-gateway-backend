@@ -193,4 +193,51 @@ public class InterfaceVersionRepository extends ApiInterfaceVersionDao {
                 .fetchOneInto(
                         org.jooq.generated.api_gateway.tables.pojos.ApiInterfaceVersion.class);
     }
+
+    /** 把某接口下除 excludeVersionId 之外的版本全部取消 current（excludeVersionId 为 null 时取消全部），保证当前版本唯一 */
+    public int clearCurrentExcept(Long apiId, Long excludeVersionId) {
+        Condition condition =
+                ApiInterfaceVersion.API_INTERFACE_VERSION
+                        .API_ID
+                        .eq(apiId)
+                        .and(ApiInterfaceVersion.API_INTERFACE_VERSION.IS_CURRENT.eq(true))
+                        .and(ApiInterfaceVersion.API_INTERFACE_VERSION.DELETED.eq(false));
+        if (excludeVersionId != null) {
+            condition =
+                    condition.and(
+                            ApiInterfaceVersion.API_INTERFACE_VERSION.ID.ne(excludeVersionId));
+        }
+        return ctx().update(ApiInterfaceVersion.API_INTERFACE_VERSION)
+                .set(ApiInterfaceVersion.API_INTERFACE_VERSION.IS_CURRENT, false)
+                .where(condition)
+                .execute();
+    }
+
+    /** 除 excludeVersionId（可为 null）之外，是否有可路由的当前版本占用了同一 method + path（接口与版本均未删除） */
+    public boolean existsOtherInvocableCurrent(
+            String httpMethod, String path, Long excludeVersionId) {
+        Condition condition =
+                ApiInterfaceVersion.API_INTERFACE_VERSION
+                        .HTTP_METHOD
+                        .eq(httpMethod)
+                        .and(ApiInterfaceVersion.API_INTERFACE_VERSION.PATH.eq(path))
+                        .and(ApiInterfaceVersion.API_INTERFACE_VERSION.IS_CURRENT.eq(true))
+                        .and(ApiInterfaceVersion.API_INTERFACE_VERSION.DELETED.eq(false))
+                        .and(ApiInterface.API_INTERFACE.DELETED.eq(false));
+        if (excludeVersionId != null) {
+            condition =
+                    condition.and(
+                            ApiInterfaceVersion.API_INTERFACE_VERSION.ID.ne(excludeVersionId));
+        }
+        Long occupied =
+                ctx().selectCount()
+                        .from(ApiInterfaceVersion.API_INTERFACE_VERSION)
+                        .join(ApiInterface.API_INTERFACE)
+                        .on(
+                                ApiInterface.API_INTERFACE.ID.eq(
+                                        ApiInterfaceVersion.API_INTERFACE_VERSION.API_ID))
+                        .where(condition)
+                        .fetchOne(0, Long.class);
+        return occupied != null && occupied > 0;
+    }
 }
