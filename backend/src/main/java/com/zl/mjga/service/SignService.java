@@ -28,17 +28,30 @@ public class SignService {
 
     public Long signIn(SignInDto signInDto) {
         User user = userRepository.fetchOneByUsername(signInDto.getUsername());
-        if (user == null) {
-            throw new BusinessException(
-                    String.format("%s user not found", signInDto.getUsername()));
+        // "用户不存在"与"密码错误"必须返回同一个结果：两者可区分就能用来枚举用户名
+        if (!passwordMatches(signInDto, user)) {
+            throw new BusinessException("invalid username or password");
         }
+        // 先验证密码再判断启用状态，否则只要知道用户名就能探出"该账号已被禁用"
         if (!user.getEnable()) {
             throw new BusinessException("user disabled");
         }
-        if (!passwordEncoder.matches(signInDto.getPassword(), user.getPassword())) {
-            throw new BusinessException("password invalid");
-        }
         return user.getId();
+    }
+
+    /** 用户不存在时用于"空跑"一次同样代价的密码比对的哈希，避免用响应时间判断用户名是否存在 */
+    private volatile String userNotFoundPasswordHash;
+
+    private boolean passwordMatches(SignInDto signInDto, User user) {
+        if (user == null) {
+            String hash = userNotFoundPasswordHash;
+            if (hash == null) {
+                hash = userNotFoundPasswordHash = passwordEncoder.encode("user-not-found");
+            }
+            passwordEncoder.matches(signInDto.getPassword(), hash);
+            return false;
+        }
+        return passwordEncoder.matches(signInDto.getPassword(), user.getPassword());
     }
 
     @Transactional(rollbackFor = Throwable.class)
