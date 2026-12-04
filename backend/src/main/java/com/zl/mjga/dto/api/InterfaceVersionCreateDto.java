@@ -2,6 +2,7 @@ package com.zl.mjga.dto.api;
 
 import io.swagger.v3.oas.annotations.media.Schema;
 import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Positive;
 import org.jooq.JSONB;
 import org.jooq.generated.api_gateway.tables.pojos.ApiInterfaceVersion;
@@ -17,9 +18,15 @@ public record InterfaceVersionCreateDto(
                 @NotBlank(message = "接口版本不能为空") String version,
         @Schema(description = "是否是当前版本") Boolean current,
         @Schema(description = "HTTP请求方法", requiredMode = Schema.RequiredMode.REQUIRED)
-                @NotBlank(message = "HTTP请求方法不能为空") String httpMethod,
+                @NotBlank(message = "HTTP请求方法不能为空") @Pattern(
+                        regexp = InterfaceRouteRules.HTTP_METHOD_PATTERN,
+                        message = InterfaceRouteRules.HTTP_METHOD_MESSAGE)
+                String httpMethod,
         @Schema(description = "HTTP请求路径", requiredMode = Schema.RequiredMode.REQUIRED)
-                @NotBlank(message = "HTTP请求路径不能为空") String path,
+                @NotBlank(message = "HTTP请求路径不能为空") @Pattern(
+                        regexp = InterfaceRouteRules.PATH_PATTERN,
+                        message = InterfaceRouteRules.PATH_MESSAGE)
+                String path,
         @Schema(description = "HTTP请求头") String requestHeaders,
         @Schema(description = "HTTP请求参数") String requestParams,
         @Schema(description = "HTTP请求体") String requestBody,

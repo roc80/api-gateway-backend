@@ -26,13 +26,13 @@ public record InterfaceUploadDto(
                 String version,
         @Schema(description = "HTTP请求方法", requiredMode = Schema.RequiredMode.REQUIRED)
                 @NotBlank(message = "HTTP请求方法不能为空") @Pattern(
-                        regexp = "GET|POST|PUT|DELETE|PATCH",
-                        message = "HTTP请求方法仅支持 GET/POST/PUT/DELETE/PATCH")
+                        regexp = InterfaceRouteRules.HTTP_METHOD_PATTERN,
+                        message = InterfaceRouteRules.HTTP_METHOD_MESSAGE)
                 String httpMethod,
         @Schema(description = "HTTP请求路径", requiredMode = Schema.RequiredMode.REQUIRED)
                 @NotBlank(message = "HTTP请求路径不能为空") @Pattern(
-                        regexp = "^/[a-zA-Z0-9/_-]{1,254}$",
-                        message = "请求路径需以/开头，仅含字母数字、斜杠、下划线和中划线")
+                        regexp = InterfaceRouteRules.PATH_PATTERN,
+                        message = InterfaceRouteRules.PATH_MESSAGE)
                 String path,
         @Schema(description = "请求体示例") @Size(max = 2000, message = "请求体示例长度不能超过2000个字符") String requestBody,
         @Schema(description = "响应示例") @Size(max = 2000, message = "响应示例长度不能超过2000个字符") String responseExample) {}

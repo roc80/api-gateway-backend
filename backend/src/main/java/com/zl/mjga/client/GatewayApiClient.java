@@ -67,6 +67,12 @@ public class GatewayApiClient {
             String bodyJson,
             String accessKey,
             String secretKey) {
+        // 只允许留在网关站内的路径。RestClient 遇到绝对地址或 "//host/..." 形式的路径会直接丢掉 baseUrl，
+        // 把带签名的请求头发到另一台主机。库里的路径来自接口定义，这里在出口再挡一次，不依赖入口一定校验过。
+        // 这里只拦"会离开网关"的写法，不套用入口的字符规则，避免误拦早先存入的合法路径。
+        if (!apiPath.startsWith("/") || apiPath.startsWith("//")) {
+            throw new IllegalArgumentException("接口路径必须是站内相对路径: " + apiPath);
+        }
         String nonce = UUID.randomUUID().toString().replace("-", "");
         String timestamp = String.valueOf(System.currentTimeMillis());
         String sign = SignUtil.genSignString(accessKey, nonce, timestamp, secretKey, bodyJson);
