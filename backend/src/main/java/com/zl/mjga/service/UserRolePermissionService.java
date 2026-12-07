@@ -18,6 +18,7 @@ import org.jooq.Record;
 import org.jooq.Result;
 import org.jooq.generated.api_gateway.tables.pojos.*;
 import org.jspecify.annotations.Nullable;
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -33,22 +34,48 @@ public class UserRolePermissionService {
     private final PermissionRepository permissionRepository;
     private final RolePermissionMapRepository rolePermissionMapRepository;
     private final PasswordEncoder passwordEncoder;
+    private final AccessKeyGenerator accessKeyGenerator;
 
     public void upsertUser(@Valid UserUpsertDto userUpsertDto) {
-        User user;
-        if (userUpsertDto.getId() != null) {
-            user = userRepository.fetchOneById(userUpsertDto.getId());
-            if (user == null) {
-                throw new BusinessException("User not found with id: " + userUpsertDto.getId());
-            }
-        } else {
-            user = new User();
+        if (userUpsertDto.getId() == null) {
+            createUser(userUpsertDto);
+            return;
+        }
+        User user = userRepository.fetchOneById(userUpsertDto.getId());
+        if (user == null) {
+            throw new BusinessException("User not found with id: " + userUpsertDto.getId());
         }
         BeanUtils.copyPropertiesIgnoreBlank(userUpsertDto, user);
         if (StringUtils.isNotBlank(userUpsertDto.getPassword())) {
             user.setPassword(passwordEncoder.encode(userUpsertDto.getPassword()));
         }
         userRepository.merge(user);
+    }
+
+    /**
+     * 管理员创建用户，与注册流程保持同等能力：该用户要能经网关调用（ak/sk），也要具备基础角色（GENERAL）。 原先只写入用户名/密码/启用状态：创建出来的用户在网关查不到
+     * ak（所有调用被 403 拒绝），登录后也没有任何角色权限。
+     */
+    private void createUser(UserUpsertDto userUpsertDto) {
+        if (userRepository.fetchOneByUsername(userUpsertDto.getUsername()) != null) {
+            throw new BusinessException(
+                    String.format("username %s already exist", userUpsertDto.getUsername()));
+        }
+        User user = new User();
+        BeanUtils.copyPropertiesIgnoreBlank(userUpsertDto, user);
+        if (StringUtils.isNotBlank(userUpsertDto.getPassword())) {
+            user.setPassword(passwordEncoder.encode(userUpsertDto.getPassword()));
+        }
+        accessKeyGenerator.applyTo(user);
+        try {
+            // insert 会在记录上回填生成的 id，后续绑定角色需要它；merge 对新记录不回填
+            userRepository.insert(user);
+        } catch (DuplicateKeyException e) {
+            // 与注册流程同样的并发窗口：查重通过后仍可能撞上唯一约束，唯一约束才是最终裁决
+            throw new BusinessException(
+                    String.format("username %s already exist", userUpsertDto.getUsername()), e);
+        }
+        bindRoleModuleToUser(user.getId(), List.of(ERole.GENERAL));
     }
 
     public void upsertRole(RoleUpsertDto roleUpsertDto) {
